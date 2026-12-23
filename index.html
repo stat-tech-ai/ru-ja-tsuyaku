@@ -7,6 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0f1418">
+<meta name="apple-mobile-web-app-title" content="露日通訳">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="apple-touch-icon.png">
 <title>露⇄日 通訳</title>
 <style>
 :root{--bg:#0f1418;--panel:#182028;--line:#26313b;--text:#eef2f5;--sub:#8fa0ae;--accent:#4cc2a0;--warn:#f0a35e;--err:#ef6b6b;--fs:22px}
@@ -53,6 +56,9 @@ textarea{width:100%;font:inherit;font-size:max(16px,calc(var(--fs)*.82));line-he
 #dot.wait{background:var(--warn)}
 #dot.err{background:var(--err)}
 #status{font-size:12px;color:var(--sub);white-space:nowrap}
+#lvl{height:3px}
+#lvl i{display:block;height:100%;width:0;background:var(--accent);transition:width .08s linear}
+#liveView.listening #liveRu:empty::before{content:'🎙 どうぞ、話せます';color:var(--accent)}
 #log{flex:1;overflow-y:auto;padding:12px 14px;-webkit-overflow-scrolling:touch}
 .row{padding:10px 0;border-bottom:1px solid var(--line)}
 .ru{font-size:calc(var(--fs)*.62);color:var(--sub);line-height:1.45}
@@ -92,12 +98,14 @@ input[type=text],input[type=password]{width:100%;font:inherit;padding:10px;borde
   <span id="status">停止中</span>
   <button id="openSet" aria-label="設定">⚙</button>
 </header>
+<div id="lvl"><i id="lvlBar"></i></div>
 
 <div id="liveView" class="view">
 <div id="log"><div id="empty">「開始」を押すとマイクで聞き取ります。<br>ロシア語はロシア語、日本語は日本語のまま文字にして、<br>その下に相手の言語の訳を出します。<br>最初に ⚙ からGemini APIキーを入れてください。</div></div>
 <div id="msg"></div>
 <div id="live"><div id="liveRu"></div><div id="liveJa"></div></div>
 <footer>
+  <div class="toneRow" style="margin-top:0"><span>聞き取る言語</span><div class="seg" id="langSeg"><button data-lang="auto">自動</button><button data-lang="ru">ロシア語</button><button data-lang="ja">日本語</button></div></div>
   <button id="now" disabled>話し終わり → 今すぐ訳す</button>
   <div class="tools">
     <button id="toggle">開始</button>
@@ -156,6 +164,8 @@ input[type=text],input[type=password]{width:100%;font:inherit;padding:10px;borde
   <input id="tModel" type="text" spellcheck="false">
   <label for="vocab">固有名詞・専門用語（カンマ区切り、任意）</label>
   <input id="vocab" type="text" spellcheck="false" placeholder="Бишкек, ПЭТ-КТ, JICA">
+  <label for="dModel">音声入力モデル（「書く」のマイク）</label>
+  <input id="dModel" type="text" spellcheck="false">
   <label for="vModel">読み上げモデル</label>
   <input id="vModel" type="text" spellcheck="false">
   <label for="voice">読み上げの声（Kore、Puck、Zephyr、Leda など）</label>
@@ -183,7 +193,7 @@ const SYS_POLISH = '入力は、音声入力で書かれた日本語です。誤
 const SYS = 'あなたはロシア語から日本語への同時通訳者です。与えられたロシア語の発話を、自然で簡潔な日本語に訳してください。音声認識の結果なので、聞き間違いと思われる箇所は文脈から補ってください。出力は訳文だけにし、説明・注釈・原文の繰り返しは付けないでください。「文脈」は参考情報であり、訳す対象は「発話」だけです。';
 
 // ---------- 設定 ----------
-const cfg = { key:'', sModel:'gemini-3.5-transcribe-live', tModel:'gemini-3.5-flash-lite', vocab:'', interimTr:true, jaToRu:true, tts:false, vModel:'gemini-3.8-flash-lite-tts', voice:'Kore', mode:'live', tone:'normal', fs:22 };
+const cfg = { key:'', sModel:'gemini-3.5-transcribe-live', tModel:'gemini-3.5-flash-lite', vocab:'', interimTr:true, jaToRu:true, tts:false, vModel:'gemini-3.8-flash-lite-tts', voice:'Kore', mode:'live', tone:'normal', lang:'auto', dModel:'gemini-3.8-flash', fs:22 };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('rujaLive') || '{}')); } catch(e) {}
 const saveCfg = () => { try { localStorage.setItem('rujaLive', JSON.stringify(cfg)); } catch(e) {} };
 const applyFs = () => document.documentElement.style.setProperty('--fs', cfg.fs + 'px');
@@ -191,13 +201,13 @@ applyFs();
 
 $('openSet').onclick = () => {
   $('key').value = cfg.key; $('sModel').value = cfg.sModel; $('tModel').value = cfg.tModel;
-  $('vocab').value = cfg.vocab; $('vModel').value = cfg.vModel; $('voice').value = cfg.voice; $('interimTr').checked = cfg.interimTr; $('jaToRu').checked = cfg.jaToRu; $('dlg').showModal();
+  $('vocab').value = cfg.vocab; $('vModel').value = cfg.vModel; $('dModel').value = cfg.dModel; $('voice').value = cfg.voice; $('interimTr').checked = cfg.interimTr; $('jaToRu').checked = cfg.jaToRu; $('dlg').showModal();
 };
 $('cancelSet').onclick = () => $('dlg').close();
 $('saveSet').onclick = () => {
   cfg.key = $('key').value.trim(); cfg.sModel = $('sModel').value.trim() || cfg.sModel;
   cfg.tModel = $('tModel').value.trim() || cfg.tModel; cfg.vocab = $('vocab').value.trim();
-  cfg.vModel = $('vModel').value.trim() || cfg.vModel; cfg.voice = $('voice').value.trim() || cfg.voice;
+  cfg.vModel = $('vModel').value.trim() || cfg.vModel; cfg.dModel = $('dModel').value.trim() || cfg.dModel; cfg.voice = $('voice').value.trim() || cfg.voice;
   cfg.interimTr = $('interimTr').checked; cfg.jaToRu = $('jaToRu').checked; saveCfg(); $('dlg').close();
 };
 $('fsUp').onclick = () => { cfg.fs = Math.min(44, cfg.fs + 2); applyFs(); saveCfg(); };
@@ -325,6 +335,17 @@ function unlockAudio() {   // ボタン操作の中で呼んで、後から音�
     if (outCtx.state === 'suspended') outCtx.resume();
   } catch(e) {}
 }
+function cue(up) {            // 話してよい合図（上がる音）／受け付け終了（下がる音）
+  unlockAudio(); if (!outCtx) return;
+  try {
+    const t = outCtx.currentTime, o = outCtx.createOscillator(), g = outCtx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(up ? 660 : 880, t); o.frequency.setValueAtTime(up ? 990 : 587, t + 0.09);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g); g.connect(outCtx.destination); o.start(t); o.stop(t + 0.22);
+    cueUntil = performance.now() + 280;
+  } catch(e) {}
+  try { if (navigator.vibrate) navigator.vibrate(up ? 40 : [30, 40, 30]); } catch(e) {}
+}
 function stopSpeaking() {
   speakGen++; playing = false;
   try { if (curSrc) curSrc.stop(); } catch(e) {}
@@ -356,7 +377,7 @@ async function playTts(text, g) {
   if (g !== speakGen) return;
   await new Promise(done => {
     const src = outCtx.createBufferSource(); src.buffer = buf; src.connect(outCtx.destination);
-    src.onended = () => { playing = false; done(); };
+    src.onended = () => { playing = false; if (running && micOn) cue(true); done(); };
     curSrc = src; playing = true; src.start();
   });
 }
@@ -383,7 +404,7 @@ function openSocket() {
     let ready = false, readyTimer = null;
     const becomeReady = () => { if (ready) return; ready = true; clearTimeout(readyTimer); sock._ready = true; resolve(sock); };
     sock.onopen = () => {
-      const tr = { languageCodes: ['ru-RU', 'ja-JP'] };
+      const tr = { languageCodes: cfg.lang === 'ru' ? ['ru-RU'] : cfg.lang === 'ja' ? ['ja-JP'] : [] };
       const vocab = cfg.vocab.split(/[,、]/).map(s => s.trim()).filter(Boolean);
       if (vocab.length) tr.customVocabulary = vocab;
       sock.send(JSON.stringify({ setup: {
@@ -452,16 +473,25 @@ function sendEnd() {
 let audioCtx = null, stream = null, node = null, pcm = [], rsPos = 0, wakeLock = null;
 const WORKLET = 'class Cap extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("cap",Cap);';
 
-function resample(inp, rate) {
+let rsAcc = 0, rsN = 0, rsPhase = 0;
+function resample(inp, rate) {       // 16kHzへ：区間の平均を取って折り返し雑音を抑える
   if (rate === 16000) return inp;
-  const ratio = rate / 16000, out = [];
-  let p = rsPos;
-  while (p < inp.length - 1) { const i = Math.floor(p), f = p - i; out.push(inp[i] * (1 - f) + inp[i + 1] * f); p += ratio; }
-  rsPos = Math.max(0, p - inp.length);
+  const step = 16000 / rate, out = [];
+  for (let i = 0; i < inp.length; i++) {
+    rsAcc += inp[i]; rsN++; rsPhase += step;
+    if (rsPhase >= 1) { out.push(rsAcc / rsN); rsAcc = 0; rsN = 0; rsPhase -= 1; }
+  }
   return out;
 }
+let env = 0, agc = 1, levelNow = 0, cueUntil = 0;
 function onAudio(f32) {
-  const s = resample(f32, audioCtx.sampleRate);
+  if (performance.now() < cueUntil) return;       // 合図の音は拾わない
+  const raw = resample(f32, audioCtx.sampleRate), s = new Float32Array(raw.length);
+  let peak = 0; for (let i = 0; i < raw.length; i++) { const a = Math.abs(raw[i]); if (a > peak) peak = a; }
+  env = peak > env ? peak : env * 0.98;
+  if (env > 0.012) agc += (Math.max(1, Math.min(6, 0.4 / env)) - agc) * 0.1;   // 声が小さいときだけ持ち上げる
+  for (let i = 0; i < raw.length; i++) s[i] = raw[i] * agc;
+  levelNow = Math.max(levelNow, Math.min(1, peak * agc));
   if (rec) {                                     // 文字入力モードの音声入力：ためておいて後でまとめて送る
     const c = new Int16Array(s.length);
     for (let i = 0; i < s.length; i++) { const v = Math.max(-1, Math.min(1, s[i])); c[i] = v < 0 ? v * 32768 : v * 32767; }
@@ -479,7 +509,7 @@ function onAudio(f32) {
   ws.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(bin), mimeType: 'audio/pcm;rate=16000' } } }));
 }
 async function startMic() {
-  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   const AC = window.AudioContext || window.webkitAudioContext;
   try { audioCtx = new AC({ sampleRate: 16000 }); } catch(e) { audioCtx = new AC(); }
   await audioCtx.resume();
@@ -495,7 +525,7 @@ function stopMic() {
   if (node) { node.port.onmessage = null; try { node.disconnect(); } catch(e) {} node = null; }
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-  pcm = []; rsPos = 0;
+  pcm = []; rsPos = 0; rsAcc = 0; rsN = 0; rsPhase = 0; env = 0; agc = 1; levelNow = 0;
 }
 async function keepAwake() {
   try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
@@ -523,12 +553,16 @@ async function start() {
   if (!running) return;
   keepAwake();
   startedAt = Date.now();
-  setStatus('on', '聞き取り中 0:00');
-  tick = setInterval(() => { if (ws) setStatus(micOn ? 'on' : 'wait', (micOn ? '聞き取り中 ' : 'マイク切 ') + fmt(Date.now() - startedAt)); }, 1000);
+  setStatus('on', '話せます 0:00'); cue(true);
+  tick = setInterval(() => {
+    const can = micOn && !!ws && !playing;
+    $('liveView').classList.toggle('listening', can);
+    if (ws) setStatus(can ? 'on' : 'wait', (playing ? '読み上げ中 ' : micOn ? '話せます ' : 'マイク切 ') + fmt(Date.now() - startedAt));
+  }, 300);
   rotateTimer = setInterval(checkRotate, 5000);
 }
 function stop() {
-  running = false; $('now').disabled = true;
+  running = false; $('now').disabled = true; $('liveView').classList.remove('listening');
   stopSpeaking();
   clearInterval(tick); clearInterval(rotateTimer);
   stopMic();
@@ -548,12 +582,17 @@ $('now').onclick = () => {
   if (interim.trim()) { pending = joinText(pending, interim.trim()); interim = ''; forced = { until: Date.now() + 4000 }; }
   flush();
 };
+// 聞き取る言語（自動／ロシア語／日本語）。使用中に変えたら接続を張り直す
+function renderLang() { document.querySelectorAll('#langSeg button').forEach(b => b.classList.toggle('sel', b.dataset.lang === cfg.lang)); }
+document.querySelectorAll('#langSeg button').forEach(b => b.onclick = () => { cfg.lang = b.dataset.lang; saveCfg(); renderLang(); if (running) rotate(); });
+renderLang();
+setInterval(() => { $('lvlBar').style.width = (audioCtx ? Math.round(levelNow * 100) : 0) + '%'; levelNow *= 0.6; }, 90);
 // マイクの音声を送るかどうか
 function renderToggles() {
   $('mic').textContent = micOn ? '🎤 入' : '🎤 切'; $('mic').classList.toggle('off', !micOn);
   $('tts').textContent = cfg.tts ? '🔊 入' : '🔊 切'; $('tts').classList.toggle('off', !cfg.tts);
 }
-$('mic').onclick = () => { micOn = !micOn; if (!micOn) sendEnd(); renderToggles(); };
+$('mic').onclick = () => { micOn = !micOn; if (!micOn) sendEnd(); else if (running) cue(true); renderToggles(); };
 $('tts').onclick = () => {
   cfg.tts = !cfg.tts; saveCfg(); renderToggles();
   if (cfg.tts) unlockAudio(); else stopSpeaking();
@@ -634,16 +673,16 @@ async function startRec() {
   stopSpeaking();
   try { await startMic(); }
   catch(e) { stopMic(); tMsg('マイクを使えませんでした。ブラウザの設定でマイクを許可してください。', true); return; }
-  rec = []; recLen = 0; recUi(true); tMsg('録音中…（最長2分）');
+  rec = []; recLen = 0; recUi(true); tMsg('🎙 録音中です。どうぞ話してください（最長2分）'); cue(true);
 }
 async function transcribe(b64) {
-  const res = await fetch(REST_BASE + encodeURIComponent(cfg.tModel) + ':generateContent', {
+  const res = await fetch(REST_BASE + encodeURIComponent(cfg.dModel) + ':generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [
         { inlineData: { mimeType: 'audio/wav', data: b64 } },
-        { text: 'この音声を、話された言語のまま（日本語またはロシア語）正確に文字起こししてください。文字起こしの本文だけを出力し、説明は付けないでください。声が入っていなければ何も出力しないでください。' }
+        { text: 'この音声を、話された言語のまま正確に文字起こししてください。話者は主に日本語で話し、ロシア語のこともあります。句読点を付け、「えー」「あのー」などの言い淀みは省きます。文字起こしの本文だけを出力し、説明は付けないでください。声が入っていなければ何も出力しないでください。' + (cfg.vocab ? '\n出てくる可能性のある固有名詞・用語：' + cfg.vocab : '') }
       ] }],
       generationConfig: { temperature: 0 }
     })
@@ -658,7 +697,7 @@ async function transcribe(b64) {
 }
 async function stopRec() {
   if (!rec) return;
-  const chunks = rec, n = recLen; rec = null; stopMic(); recUi(false);
+  const chunks = rec, n = recLen; rec = null; stopMic(); recUi(false); cue(false);
   if (n < 8000) { tMsg('短すぎて聞き取れませんでした。', true); return; }
   const wav = new Uint8Array(44 + n * 2), dv = new DataView(wav.buffer);
   const tag = (o, t) => { for (let i = 0; i < 4; i++) wav[o + i] = t.charCodeAt(i); };
